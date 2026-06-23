@@ -31,9 +31,11 @@ on one line. The ordering is otherwise meaningless — don't rely on it.
 
 ### This is a breaking format change
 
-A 2.0.0 CLI **refuses to read** an old (`serializer_version: 1`) schema file —
-`create`, `sync`, `migrate`, and `schema load` will error and tell you to
-regenerate. This is deliberate: the old scalar can't be losslessly converted in
+A 2.0.0 CLI **refuses to read** an old (`serializer_version: 1`) schema file.
+Any command that reads the schema errors and tells you to regenerate —
+`create`, `migrate`, `sync`, `decide`, the `destroy` commands, and `schema
+load` (essentially everything except `assign`/`unassign`, which use a different
+read path). This is deliberate: the old scalar can't be losslessly converted in
 place, so the CLI makes you rebuild from the migrations on disk rather than
 silently dropping your migration history.
 
@@ -43,26 +45,38 @@ schema it rewrites the file back to the v1 format. So the whole team — and eve
 CI/build environment — has to be on 2.0.0 before you commit a v2 schema, or the
 format will flip-flop between commits.
 
-### How to upgrade
+Because a 2.0.0 CLI rejects a v1 schema and a 1.x CLI reverts a v2 schema, the
+switch is a flag day: the moment the v2 schema lands in the repo, every consumer
+of it must already be on 2.0.0. Order the rollout so the CLI bump and the schema
+commit line up, not in separate steps.
 
-1. **Get everyone onto 2.0.0 first.** Bump the CLI everywhere it runs: each
-   developer's install (e.g. `brew upgrade testtrack-cli`) **and** every
-   CI/build image that downloads the `testtrack` binary. Pin those CI downloads
-   to `v2.0.0`. The build pipeline is the easy one to forget.
+1. **Make 2.0.0 available, but don't switch anything to it yet.** Cut the
+   `v2.0.0` release, update the brew formula, and make the pinned binary
+   available to CI — without yet changing the CI pin or asking devs to upgrade.
 
-2. **Regenerate and commit the schema, once.** In your app root:
+2. **Land the schema regen and the CI bump together, in one change.** In your
+   app root:
 
    ```sh
    testtrack schema generate
    ```
 
    This rebuilds `testtrack/schema.{yml,json}` from the migration files in
-   `testtrack/migrate`, producing the v2 format with every version recorded.
-   Commit the result. Expect a large one-time diff — the format conversion plus
-   the hash ordering touches the whole file.
+   `testtrack/migrate` into the v2 format. In the **same** PR, bump the
+   CI/build pin to `v2.0.0`. They must be atomic: if CI runs 2.0.0 against a
+   still-v1 schema, `testtrack migrate` errors; if the v2 schema lands while CI
+   still runs 1.x, the old binary rewrites it back to v1. Expect a large
+   one-time diff — the format conversion plus the hash ordering touches the
+   whole file.
 
-3. **Done.** Subsequent `create`/`migrate`/`load` work as before, and new
-   migrations no longer collide on the version line.
+3. **Developers upgrade as that change lands** (`brew upgrade testtrack-cli`). A
+   developer must be on 2.0.0 before running any testtrack command against the
+   regenerated schema — an older binary silently reverts it to v1.
+
+> Note: `schema generate` rebuilds the version list from the migration files
+> currently in `testtrack/migrate`. If your repo prunes/squashes old migration
+> files, only versions with surviving files are recorded — same as the v1
+> behavior, but worth knowing if you rely on the file as a full history.
 
 ### Notes
 
