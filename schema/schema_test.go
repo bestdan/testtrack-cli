@@ -3,7 +3,6 @@ package schema
 import (
 	"os"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"testing"
 
@@ -12,33 +11,27 @@ import (
 )
 
 func TestSortAlphabeticallyOrdersVersionsByHash(t *testing.T) {
-	// Timestamp-ascending order; the hash ordering should differ from this so
-	// that newly appended (newest-timestamp) versions scatter rather than
-	// always landing at the end of the list.
-	versions := []string{
+	// Fed in timestamp-ascending order. The expected order below is the hard-coded
+	// sha1-of-version ordering (see the sha1 hex in the trailing comments) -- it's
+	// deliberately not derived from hashVersion so the test fails if the ordering
+	// function changes, no-ops, or regresses to a plain lexical/timestamp sort.
+	schema := &serializers.Schema{SchemaVersions: []string{
 		"2020011712345",
 		"2020011712346",
 		"2020011712347",
 		"2020011712348",
 		"2020011712349",
-	}
-
-	schema := &serializers.Schema{SchemaVersions: append([]string(nil), versions...)}
+	}}
 	SortAlphabetically(schema)
 
-	expected := append([]string(nil), versions...)
-	sort.Slice(expected, func(i, j int) bool {
-		return hashVersion(expected[i]) < hashVersion(expected[j])
-	})
-	require.Equal(t, expected, schema.SchemaVersions, "versions should be ordered by hash")
-
-	require.NotEqual(t, versions, schema.SchemaVersions,
-		"hash ordering should scatter versions rather than preserve timestamp order")
-
-	// Ordering must be stable across calls so the file doesn't churn.
-	again := &serializers.Schema{SchemaVersions: append([]string(nil), versions...)}
-	SortAlphabetically(again)
-	require.Equal(t, schema.SchemaVersions, again.SchemaVersions, "hash ordering should be deterministic")
+	expected := []string{
+		"2020011712349", // 0dfad45993f8e2122515814d8e62f676fcb33841
+		"2020011712347", // 13af4b988d91f57f71abeb0d657c24a18fba27d7
+		"2020011712346", // 529bb729c31584a72d98669cf1daa0b9509379ce
+		"2020011712348", // a467c4bdcdbdac7030e77951932029e03a8d0920
+		"2020011712345", // bef98a4d8faa7aea1b347fb834a25c01be3c44d2
+	}
+	require.Equal(t, expected, schema.SchemaVersions, "versions should be ordered by sha1 of the version")
 }
 
 func TestReadRejectsNewerSerializerVersion(t *testing.T) {
