@@ -50,7 +50,46 @@ schema_version: "2020011712345"
 
 	_, err := Read()
 	require.Error(t, err)
-	require.Contains(t, err.Error(), "testtrack schema generate")
+	require.Contains(t, err.Error(), "testtrack schema upgrade")
+}
+
+func TestUpgradeConvertsInPlacePreservingBodyWithoutReplaying(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	require.NoError(t, os.MkdirAll("testtrack/migrate", 0755))
+
+	// A v1 schema whose body references a split that has NO create migration on
+	// disk — i.e. it could not be rebuilt by replaying (the retail case).
+	require.NoError(t, os.WriteFile(filepath.Join("testtrack", "schema.yml"), []byte(`
+serializer_version: 1
+schema_version: "2020011712346"
+splits:
+- name: legacy_split_created_out_of_band
+  weights:
+    "false": 100
+    "true": 0
+`), 0644))
+
+	// Migration files on disk decide that orphan split — replaying these from
+	// scratch would fail, but upgrade doesn't replay.
+	writeSplitMigration(t, "2020011712345", "some_other_split")
+	require.NoError(t, os.WriteFile(filepath.Join("testtrack", "migrate", "2020011712346_create_split_decision_legacy_split_created_out_of_band.yml"),
+		[]byte("serializer_version: 1\nsplit_decision:\n  split: legacy_split_created_out_of_band\n  variant: \"false\"\n"), 0644))
+
+	schema, err := Upgrade()
+	require.NoError(t, err)
+
+	require.Equal(t, serializers.SerializerVersion, schema.SerializerVersion)
+	// Version list rebuilt from the migration filenames.
+	require.ElementsMatch(t, []string{"2020011712345", "2020011712346"}, schema.SchemaVersions)
+	// Materialized body preserved as-is (not replayed/rebuilt).
+	require.Len(t, schema.Splits, 1)
+	require.Equal(t, "legacy_split_created_out_of_band", schema.Splits[0].Name)
+
+	// And the file is now readable by the normal guarded Read().
+	reread, err := Read()
+	require.NoError(t, err)
+	require.Equal(t, serializers.SerializerVersion, reread.SerializerVersion)
 }
 
 func TestReadAcceptsCurrentSerializerVersion(t *testing.T) {

@@ -52,14 +52,56 @@ func Read() (*serializers.Schema, error) {
 	}
 	if schema.SerializerVersion < serializers.SerializerVersion {
 		// An older file predates a format change and may be missing data that
-		// can't be reconstructed from it (e.g. the v1 scalar schema_version
-		// carried no per-migration list). Refuse to read it rather than
-		// silently round-trip a lossy upgrade; `schema generate` rebuilds a
-		// current-format file from the migrations on disk.
+		// can't be reconstructed by re-reading it (e.g. the v1 scalar
+		// schema_version carried no per-migration list). Refuse to read it
+		// rather than silently round-trip a lossy upgrade; `schema upgrade`
+		// converts it in place, preserving the materialized state.
 		return nil, fmt.Errorf(
-			"%s uses an older schema format (serializer_version %d, this CLI writes %d). Run `testtrack schema generate` to upgrade it",
+			"%s uses an older schema format (serializer_version %d, this CLI writes %d). Run `testtrack schema upgrade` to upgrade it",
 			schemaPath, schema.SerializerVersion, serializers.SerializerVersion,
 		)
+	}
+	return &schema, nil
+}
+
+// Upgrade converts an existing schema file to the current serializer format in
+// place. Unlike Generate it does not replay migrations, so it preserves the
+// already-materialized state (splits, decisions, retirements, etc.) and works
+// even on schemas that can't be rebuilt from scratch — e.g. apps whose
+// testtrack/migrate predates some splits or references ones created out of
+// band. The only thing it rebuilds is the applied-version list, which it reads
+// from the migration filenames on disk.
+func Upgrade() (*serializers.Schema, error) {
+	schemaPath, exists := findSchemaPath()
+	if !exists {
+		return nil, errors.New("no testtrack schema file to upgrade. Run testtrack schema generate to create one")
+	}
+	schemaBytes, err := os.ReadFile(schemaPath)
+	if err != nil {
+		return nil, err
+	}
+	var schema serializers.Schema
+	err = yaml.Unmarshal(schemaBytes, &schema)
+	if err != nil {
+		return nil, err
+	}
+	if schema.SerializerVersion > serializers.SerializerVersion {
+		return nil, fmt.Errorf(
+			"%s was written by a newer testtrack CLI (serializer_version %d, this CLI writes %d). Please upgrade your testtrack CLI",
+			schemaPath, schema.SerializerVersion, serializers.SerializerVersion,
+		)
+	}
+
+	migrationRepo, err := migrationloaders.Load()
+	if err != nil {
+		return nil, err
+	}
+	schema.SchemaVersions = migrationRepo.SortedVersions()
+	schema.SerializerVersion = serializers.SerializerVersion
+
+	err = Write(&schema)
+	if err != nil {
+		return nil, err
 	}
 	return &schema, nil
 }

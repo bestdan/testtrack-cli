@@ -32,12 +32,12 @@ on one line. The ordering is otherwise meaningless — don't rely on it.
 ### This is a breaking format change
 
 A 2.0.0 CLI **refuses to read** an old (`serializer_version: 1`) schema file.
-Any command that reads the schema errors and tells you to regenerate —
-`create`, `migrate`, `sync`, `decide`, the `destroy` commands, and `schema
-load` (essentially everything except `assign`/`unassign`, which use a different
-read path). This is deliberate: the old scalar can't be losslessly converted in
-place, so the CLI makes you rebuild from the migrations on disk rather than
-silently dropping your migration history.
+Any command that reads the schema errors and tells you to run `testtrack schema
+upgrade` — `create`, `migrate`, `sync`, `decide`, the `destroy` commands, and
+`schema load` (essentially everything except `assign`/`unassign`, which use a
+different read path). This is deliberate: the old format can't be losslessly
+read into the new struct, so the CLI makes you convert it explicitly rather than
+silently round-tripping a lossy upgrade.
 
 Conversely, a pre-2.0.0 CLI does **not** understand `schema_versions`. If it
 reads a v2 schema it ignores the field, and the next time it regenerates the
@@ -54,34 +54,38 @@ commit line up, not in separate steps.
    `v2.0.0` release, update the brew formula, and make the pinned binary
    available to CI — without yet changing the CI pin or asking devs to upgrade.
 
-2. **Land the schema regen and the CI bump together, in one change.** In your
-   app root:
+2. **Land the schema conversion and the CI bump together, in one change.** In
+   your app root:
 
    ```sh
-   testtrack schema generate
+   testtrack schema upgrade
    ```
 
-   This rebuilds `testtrack/schema.{yml,json}` from the migration files in
-   `testtrack/migrate` into the v2 format. In the **same** PR, bump the
+   This converts `testtrack/schema.{yml,json}` to the v2 format **in place**: it
+   keeps the materialized state already in the file (splits, decisions,
+   retirements, etc.) and only rebuilds the `schema_versions` list from the
+   migration filenames in `testtrack/migrate`. In the **same** PR, bump the
    CI/build pin to `v2.0.0`. They must be atomic: if CI runs 2.0.0 against a
    still-v1 schema, `testtrack migrate` errors; if the v2 schema lands while CI
    still runs 1.x, the old binary rewrites it back to v1. Expect a large
-   one-time diff — the format conversion plus the hash ordering touches the
-   whole file.
+   one-time diff — the new `schema_versions` block lists every migration — but
+   the splits body is left untouched.
 
 3. **Developers upgrade as that change lands** (`brew upgrade testtrack-cli`). A
    developer must be on 2.0.0 before running any testtrack command against the
-   regenerated schema — an older binary silently reverts it to v1.
-
-> Note: `schema generate` rebuilds the version list from the migration files
-> currently in `testtrack/migrate`. If your repo prunes/squashes old migration
-> files, only versions with surviving files are recorded — same as the v1
-> behavior, but worth knowing if you rely on the file as a full history.
+   upgraded schema — an older binary silently reverts it to v1.
 
 ### Notes
 
-- `schema generate` is the only command that can read a v1 file (it doesn't read
-  the old schema — it rebuilds from migrations), so it's always the recovery
-  path if you hit the "older schema format" error.
+- **Use `schema upgrade`, not `schema generate`, to convert.** `generate`
+  rebuilds the schema by replaying every migration from scratch, which fails on
+  many long-lived apps — e.g. when `testtrack/migrate` predates some splits, or
+  contains a decision/retirement for a split that was created out of band in the
+  TestTrack admin (so there's no create migration to replay). `upgrade` doesn't
+  replay; it preserves the already-correct materialized state and just restamps
+  the format, so it works regardless.
+- `schema upgrade` reads the old file directly (it's the one command that
+  bypasses the version guard), so it's always the recovery path if you hit the
+  "older schema format" error.
 - No server-side change is required. The TestTrack server tracks applied
   migrations itself; `schema_version`/`schema_versions` is a CLI-only artifact.
