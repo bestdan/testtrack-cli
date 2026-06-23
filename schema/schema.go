@@ -1,6 +1,7 @@
 package schema
 
 import (
+	"crypto/sha1"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -41,6 +42,12 @@ func Read() (*serializers.Schema, error) {
 	err = yaml.Unmarshal(schemaBytes, &schema)
 	if err != nil {
 		return nil, err
+	}
+	if schema.SerializerVersion > serializers.SerializerVersion {
+		return nil, fmt.Errorf(
+			"%s was written by a newer testtrack CLI (serializer_version %d, this CLI supports %d). Please upgrade your testtrack CLI",
+			schemaPath, schema.SerializerVersion, serializers.SerializerVersion,
+		)
 	}
 	return &schema, nil
 }
@@ -204,14 +211,23 @@ func applyAllMigrationsToSchema(schema *serializers.Schema) error {
 			return err
 		}
 	}
-	if len(versions) != 0 {
-		schema.SchemaVersion = versions[len(versions)-1]
-	}
+	schema.SchemaVersions = versions
 	return nil
+}
+
+// hashVersion returns a stable hash of a migration version, used to order the
+// schema_versions list. Ordering by hash scatters newly added versions
+// throughout the list instead of clustering them by timestamp, so concurrently
+// merged migrations rarely touch the same lines.
+func hashVersion(version string) string {
+	return fmt.Sprintf("%x", sha1.Sum([]byte(version)))
 }
 
 // SortAlphabetically sorts the schema's resource slices by their natural keys
 func SortAlphabetically(schema *serializers.Schema) {
+	sort.Slice(schema.SchemaVersions, func(i, j int) bool {
+		return hashVersion(schema.SchemaVersions[i]) < hashVersion(schema.SchemaVersions[j])
+	})
 	sort.Slice(schema.RemoteKills, func(i, j int) bool {
 		return schema.RemoteKills[i].Split < schema.RemoteKills[j].Split &&
 			schema.RemoteKills[i].Reason < schema.RemoteKills[j].Reason
