@@ -11,10 +11,6 @@ import (
 )
 
 func TestSortAlphabeticallyOrdersVersionsByHash(t *testing.T) {
-	// Fed in timestamp-ascending order. The expected order below is the hard-coded
-	// sha1-of-version ordering (see the sha1 hex in the trailing comments) -- it's
-	// deliberately not derived from hashVersion so the test fails if the ordering
-	// function changes, no-ops, or regresses to a plain lexical/timestamp sort.
 	schema := &serializers.Schema{SchemaVersions: []string{
 		"2020011712345",
 		"2020011712346",
