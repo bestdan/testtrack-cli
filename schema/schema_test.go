@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestSortAlphabeticallyOrdersVersionsByHash(t *testing.T) {
+func TestSortSchemaVersionsByHash(t *testing.T) {
 	schema := &serializers.Schema{SchemaVersions: []string{
 		"2020011712345",
 		"2020011712346",
@@ -18,7 +18,7 @@ func TestSortAlphabeticallyOrdersVersionsByHash(t *testing.T) {
 		"2020011712348",
 		"2020011712349",
 	}}
-	SortAlphabetically(schema)
+	sortSchemaVersions(schema)
 
 	expected := []string{
 		"2020011712349", // 0dfad45993f8e2122515814d8e62f676fcb33841
@@ -40,6 +40,17 @@ schema_versions:
 	_, err := Read()
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "upgrade your testtrack CLI")
+}
+
+func TestReadRejectsOlderSerializerVersion(t *testing.T) {
+	withSchemaFile(t, `
+serializer_version: 1
+schema_version: "2020011712345"
+`)
+
+	_, err := Read()
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "testtrack schema generate")
 }
 
 func TestReadAcceptsCurrentSerializerVersion(t *testing.T) {

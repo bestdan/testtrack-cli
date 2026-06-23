@@ -80,7 +80,7 @@ func (s *SchemaLoader) Load() error {
 	for _, version := range s.migrationRepo.SortedVersions() {
 		if !appliedVersions[version] {
 			if !warnedOfUnrecordedMigrations {
-				fmt.Println("Schema load complete, but there are migrations on disk not recorded in the schema file - run testtrack migrate to apply them.")
+				fmt.Println("Schema load complete, but there are migrations on disk not recorded in the schema file - run testtrack schema generate to update it.")
 				warnedOfUnrecordedMigrations = true
 			}
 			continue

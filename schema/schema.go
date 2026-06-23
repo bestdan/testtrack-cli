@@ -1,6 +1,7 @@
 package schema
 
 import (
+	"bytes"
 	"crypto/sha1"
 	"encoding/json"
 	"errors"
@@ -49,6 +50,17 @@ func Read() (*serializers.Schema, error) {
 			schemaPath, schema.SerializerVersion, serializers.SerializerVersion,
 		)
 	}
+	if schema.SerializerVersion < serializers.SerializerVersion {
+		// An older file predates a format change and may be missing data that
+		// can't be reconstructed from it (e.g. the v1 scalar schema_version
+		// carried no per-migration list). Refuse to read it rather than
+		// silently round-trip a lossy upgrade; `schema generate` rebuilds a
+		// current-format file from the migrations on disk.
+		return nil, fmt.Errorf(
+			"%s uses an older schema format (serializer_version %d, this CLI writes %d). Run `testtrack schema generate` to upgrade it",
+			schemaPath, schema.SerializerVersion, serializers.SerializerVersion,
+		)
+	}
 	return &schema, nil
 }
 
@@ -70,9 +82,10 @@ func Generate() (*serializers.Schema, error) {
 	return schema, nil
 }
 
-// Write a schema to disk after alpha-sorting its resources
+// Write a schema to disk after sorting its resources into a stable order
 func Write(schema *serializers.Schema) error {
 	SortAlphabetically(schema)
+	sortSchemaVersions(schema)
 
 	schemaPath, _ := findSchemaPath()
 
@@ -215,19 +228,26 @@ func applyAllMigrationsToSchema(schema *serializers.Schema) error {
 	return nil
 }
 
-// hashVersion returns a stable hash of a migration version, used to order the
-// schema_versions list. Ordering by hash scatters newly added versions
-// throughout the list instead of clustering them by timestamp, so concurrently
-// merged migrations rarely touch the same lines.
-func hashVersion(version string) string {
-	return fmt.Sprintf("%x", sha1.Sum([]byte(version)))
+// sortSchemaVersions orders the applied-version list by the SHA-1 of each
+// version. The order is otherwise meaningless; hashing scatters newly added
+// versions through the list instead of clustering them by timestamp, so two
+// branches that each append a migration rarely touch the same lines. Hashes
+// are precomputed so each version is hashed once rather than on every
+// comparison.
+func sortSchemaVersions(schema *serializers.Schema) {
+	hashes := make(map[string][sha1.Size]byte, len(schema.SchemaVersions))
+	for _, version := range schema.SchemaVersions {
+		hashes[version] = sha1.Sum([]byte(version))
+	}
+	sort.Slice(schema.SchemaVersions, func(i, j int) bool {
+		a := hashes[schema.SchemaVersions[i]]
+		b := hashes[schema.SchemaVersions[j]]
+		return bytes.Compare(a[:], b[:]) < 0
+	})
 }
 
 // SortAlphabetically sorts the schema's resource slices by their natural keys
 func SortAlphabetically(schema *serializers.Schema) {
-	sort.Slice(schema.SchemaVersions, func(i, j int) bool {
-		return hashVersion(schema.SchemaVersions[i]) < hashVersion(schema.SchemaVersions[j])
-	})
 	sort.Slice(schema.RemoteKills, func(i, j int) bool {
 		return schema.RemoteKills[i].Split < schema.RemoteKills[j].Split &&
 			schema.RemoteKills[i].Reason < schema.RemoteKills[j].Reason
